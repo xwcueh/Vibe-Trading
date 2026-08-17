@@ -5,6 +5,11 @@ a flaky external API: a wall-clock deadline plus a small backoff schedule
 applied only to a declared transient exception class. New loaders should
 import :func:`check_budget` and :func:`retry_with_budget` rather than
 re-implementing the loop.
+
+The same applies to frame shaping and the batch loop: build the OHLCV contract
+with :func:`normalize_ohlcv_frame` / :func:`clip_to_window` and drive the
+per-symbol loop with :func:`fetch_symbols_cached` instead of re-implementing
+the rename/index/coerce/dropna pipeline per provider.
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import os
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Protocol, TypeVar, runtime_checkable
+from typing import Callable, Mapping, Protocol, Sequence, TypeVar, runtime_checkable
 
 import pandas as pd
 
@@ -98,6 +103,107 @@ def validate_ohlc(frame: pd.DataFrame, *, strategy: str = "drop") -> pd.DataFram
         return frame
     logger.warning("OHLC validation: dropping %d invalid bar(s)", n_invalid)
     return frame[~invalid]
+
+
+# ---------------------------------------------------------------------------
+# Canonical OHLCV frame shaping (shared by every provider loader).
+# ---------------------------------------------------------------------------
+
+#: Price columns every loader must deliver; a bar missing any of them is unusable.
+OHLC_COLUMNS: tuple[str, ...] = ("open", "high", "low", "close")
+#: The full OHLCV contract consumed by the backtest engine, in canonical order.
+OHLCV_COLUMNS: tuple[str, ...] = OHLC_COLUMNS + ("volume",)
+
+
+def normalize_ohlcv_frame(
+    frame: pd.DataFrame,
+    *,
+    rename: Mapping[str, str] | None = None,
+    date_col: str | None = None,
+    date_unit: str | None = None,
+    columns: Sequence[str] = OHLCV_COLUMNS,
+    fill_volume: bool = False,
+    as_float: bool = False,
+) -> pd.DataFrame:
+    """Shape a raw provider frame into the canonical OHLCV contract.
+
+    Every loader has to perform the same pipeline — rename provider columns,
+    turn the date field into a ``trade_date`` :class:`~pandas.DatetimeIndex`,
+    sort ascending, coerce prices to numbers, and drop bars whose price fields
+    did not parse. Rows whose timestamp is unparseable are dropped rather than
+    raising, so one malformed row never costs the whole symbol.
+
+    Args:
+        frame: Raw provider frame. Never mutated.
+        rename: Provider-column -> canonical-column map. Keys absent from
+            ``frame`` are ignored, so one map can cover optional columns.
+        date_col: Column holding the timestamp, renamed to ``trade_date`` and
+            used as the index. ``None`` normalizes the existing index instead.
+        date_unit: ``unit`` passed to :func:`pandas.to_datetime` for epoch
+            timestamps (e.g. ``"s"`` for Finnhub).
+        columns: Output columns, in order. Missing ones are created as NaN
+            (``volume`` as ``0.0`` when ``fill_volume``).
+        fill_volume: Replace missing/NaN ``volume`` with ``0.0`` for providers
+            that do not report it.
+        as_float: Cast the output to ``float64`` so integer JSON volumes do not
+            leave a mixed-dtype frame.
+
+    Returns:
+        A frame indexed by ``trade_date`` ascending, holding exactly
+        ``columns``, with no bar missing an OHLC value. May be empty.
+
+    Raises:
+        KeyError: ``date_col`` is not a column of ``frame``.
+    """
+    out = frame.copy()
+    if rename:
+        out = out.rename(columns={src: dst for src, dst in rename.items() if src in out.columns})
+
+    if date_col is not None:
+        if date_col not in out.columns:
+            raise KeyError(f"date column {date_col!r} missing from frame")
+        index = pd.to_datetime(out[date_col], unit=date_unit, errors="coerce")
+    else:
+        index = pd.to_datetime(pd.Series(out.index, index=out.index), errors="coerce")
+    # Force nanosecond resolution: pandas infers ``datetime64[s]`` from an
+    # epoch-seconds conversion, which would give one loader a different index
+    # dtype than the rest.
+    out.index = pd.DatetimeIndex(index).astype("datetime64[ns]")
+    out = out[out.index.notna()]
+    out.index.name = "trade_date"
+    out = out.sort_index()
+
+    for column in columns:
+        if column not in out.columns:
+            out[column] = 0.0 if (column == "volume" and fill_volume) else pd.NA
+        out[column] = pd.to_numeric(out[column], errors="coerce")
+    out = out.loc[:, list(columns)]
+    if fill_volume and "volume" in columns:
+        out["volume"] = out["volume"].fillna(0.0)
+    if as_float:
+        out = out.astype("float64")
+
+    return out.dropna(subset=[column for column in OHLC_COLUMNS if column in columns])
+
+
+def clip_to_window(frame: pd.DataFrame, start_date: str, end_date: str) -> pd.DataFrame:
+    """Clip a ``trade_date``-indexed frame to the requested date window.
+
+    Providers that only serve full history (or round the window out to whole
+    pages) need the same inclusive clip. The end bound covers the whole of
+    ``end_date``, so an intraday frame keeps that day's closing bar.
+
+    Args:
+        frame: Frame indexed by a :class:`~pandas.DatetimeIndex`.
+        start_date: Inclusive window start (``YYYY-MM-DD``).
+        end_date: Inclusive window end (``YYYY-MM-DD``).
+
+    Returns:
+        The rows inside the window; may be empty.
+    """
+    lower = pd.Timestamp(start_date).normalize()
+    upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
+    return frame[(frame.index >= lower) & (frame.index < upper)]
 
 
 # ---------------------------------------------------------------------------
@@ -402,6 +508,54 @@ def cached_loader_fetch(
         frame=frame,
     )
     return frame
+
+
+def fetch_symbols_cached(
+    *,
+    source: str,
+    codes: Sequence[str],
+    start_date: str,
+    end_date: str,
+    interval: str,
+    fetch_one: Callable[[str], pd.DataFrame | None],
+    fields: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Run the canonical per-symbol batch loop for a loader's ``fetch``.
+
+    Every loader walks its symbol list the same way: fetch one symbol through
+    the opt-in cache, keep the frame when it has rows, and log-and-skip a
+    symbol that raises so one bad ticker never aborts the batch.
+
+    Args:
+        source: Loader name, used as the cache namespace and log prefix.
+        codes: Symbols to fetch.
+        start_date: Inclusive start date (``YYYY-MM-DD``).
+        end_date: Inclusive end date (``YYYY-MM-DD``).
+        interval: Bar-size label, part of the cache key.
+        fetch_one: Callable fetching a single symbol; may return ``None``.
+        fields: Optional field list, part of the cache key.
+
+    Returns:
+        Mapping ``{symbol: DataFrame}`` for symbols that returned rows.
+    """
+    result: dict[str, pd.DataFrame] = {}
+    for code in codes:
+        try:
+            frame = cached_loader_fetch(
+                source=source,
+                symbol=code,
+                timeframe=interval,
+                start_date=start_date,
+                end_date=end_date,
+                fields=fields,
+                fetch=lambda code=code: fetch_one(code),
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad symbol must not abort the batch
+            logger.warning("%s failed for %s: %s", source, code, exc)
+            continue
+        if frame is not None and not frame.empty:
+            result[code] = frame
+    return result
 
 
 def _loader_cache_payload(

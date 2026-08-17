@@ -27,7 +27,11 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -53,7 +57,7 @@ _FIELD_MAP = {
     "close": "4. close",
     "volume": "5. volume",
 }
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 
 
 def _resolve_api_key() -> str:
@@ -139,25 +143,14 @@ class DataLoader:
             logger.warning("alphavantage skipped: %s not set", _API_KEY_ENV)
             return {}
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(
-                        code, start_date, end_date, api_key
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one bad symbol must not abort the batch
-                logger.warning("alphavantage failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, api_key),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, api_key: str,

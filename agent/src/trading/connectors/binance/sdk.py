@@ -31,6 +31,7 @@ from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._extraction import as_iter as _as_iter, obj_get as _obj_get
 
 CONFIG_FILENAME = "binance.json"
 
@@ -676,22 +677,6 @@ def _public_config(cfg: BinanceConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Defensive field extraction (ccxt returns dicts; stay defensive anyway)
 # ---------------------------------------------------------------------------
-
-
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def _to_float(value: Any) -> float | None:

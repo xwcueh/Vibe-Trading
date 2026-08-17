@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import fetch_symbols_cached, validate_date_range
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ class DataLoader:
                 f"Supported: {sorted(_DAILY_FREQ) + sorted(_INTRADAY_FREQ)}"
             )
 
-        result: Dict[str, pd.DataFrame] = {}
+        supported: List[str] = []
         for code in codes:
             if not _is_a_share(code):
                 logger.debug("mootdx: skipping non-A-share symbol %s", code)
@@ -131,21 +131,16 @@ class DataLoader:
                     code,
                 )
                 continue
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date, interval),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:
-                logger.warning("mootdx failed for %s: %s", code, exc)
-        return result
+            supported.append(code)
+
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=supported,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, interval),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, interval: str,

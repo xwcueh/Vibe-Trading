@@ -25,7 +25,8 @@ import pandas as pd
 import requests
 
 from backtest.loaders.base import (
-    cached_loader_fetch,
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
     validate_date_range,
     validate_ohlc,
 )
@@ -41,7 +42,7 @@ _MIN_INTERVAL_ENV = "VIBE_TRADING_QVERIS_MIN_INTERVAL"
 _DEFAULT_MIN_INTERVAL_S = 0.5
 _HTTP_TIMEOUT_S = 30.0
 _MAX_RETRIES = 3
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 _DATE_KEYS = (
     "trade_date",
     "date",
@@ -296,25 +297,16 @@ class DataLoader:
             return {}
 
         client = QVerisClient(self._config)
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(
-                        client, code, start_date, end_date, interval
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one symbol must not abort the batch
-                logger.warning("qveris failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(
+                client, code, start_date, end_date, interval
+            ),
+        )
 
     def _fetch_one(
         self,

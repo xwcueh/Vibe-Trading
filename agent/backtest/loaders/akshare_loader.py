@@ -12,7 +12,13 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._symbol_utils import _is_etf_listed
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    clip_to_window,
+    fetch_symbols_cached,
+    normalize_ohlcv_frame,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -99,23 +105,14 @@ class DataLoader:
         """
         validate_date_range(start_date, end_date)
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date, interval),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:
-                logger.warning("akshare failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, interval),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, interval: str,
@@ -189,7 +186,7 @@ class DataLoader:
             return None
         df = self._normalize(df, date_col="date")
         # fund_etf_hist_sina returns full history — clip to window.
-        return df.loc[start_date:end_date]
+        return clip_to_window(df, start_date, end_date)
 
     def _fetch_forex(self, ak, code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
         """Fetch forex pair via forex_hist_em.
@@ -202,22 +199,13 @@ class DataLoader:
         df = ak.forex_hist_em(symbol=symbol)
         if df is None or df.empty:
             return None
-        df = df.rename(columns={
-            "日期": "trade_date",
-            "今开": "open",
-            "最新价": "close",
-            "最高": "high",
-            "最低": "low",
-        })
-        df["trade_date"] = pd.to_datetime(df["trade_date"])
-        df = df.set_index("trade_date").sort_index()
-        df["volume"] = 0.0
-        for col in ("open", "high", "low", "close"):
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-        df = df[["open", "high", "low", "close", "volume"]].dropna(
-            subset=["open", "high", "low", "close"]
+        df = normalize_ohlcv_frame(
+            df,
+            rename={"今开": "open", "最新价": "close", "最高": "high", "最低": "low"},
+            date_col="日期",
+            fill_volume=True,
         )
-        return df.loc[start_date:end_date]
+        return clip_to_window(df, start_date, end_date)
 
     def _fetch_hk(self, ak, code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
         """Fetch HK stock via stock_hk_hist."""
@@ -241,28 +229,15 @@ class DataLoader:
         AKShare English column names: date, open, high, low, close, volume
         """
         col_map_cn = {"开盘": "open", "最高": "high", "最低": "low", "收盘": "close", "成交量": "volume"}
-        col_map_en = {"date": "trade_date", "open": "open", "high": "high", "low": "low", "close": "close", "volume": "volume"}
 
-        if date_col in df.columns:
-            df = df.rename(columns={date_col: "trade_date"})
-        elif "date" in df.columns:
-            df = df.rename(columns={"date": "trade_date"})
-
-        # Try Chinese column names first, then English
-        if "开盘" in df.columns:
-            df = df.rename(columns=col_map_cn)
-        else:
-            df = df.rename(columns=col_map_en)
-
-        df["trade_date"] = pd.to_datetime(df["trade_date"])
-        df = df.set_index("trade_date").sort_index()
-
-        for col in ["open", "high", "low", "close", "volume"]:
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-
-        ohlcv_cols = [c for c in ["open", "high", "low", "close", "volume"] if c in df.columns]
-        df = df[ohlcv_cols].dropna(subset=["open", "high", "low", "close"])
-        if "volume" not in df.columns:
-            df["volume"] = 0.0
-        return df
+        date_source = date_col if date_col in df.columns else "date"
+        # Chinese column names win when present, otherwise the frame already
+        # carries the canonical English names.
+        rename = col_map_cn if "开盘" in df.columns else {}
+        return normalize_ohlcv_frame(
+            df,
+            rename=rename,
+            date_col=date_source,
+            columns=OHLCV_COLUMNS,
+            fill_volume=True,
+        )

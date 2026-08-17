@@ -224,7 +224,8 @@ def _live_broker_adapter(broker: str) -> Any:
         if not is_match and is_live_broker_entry is not None and broker == "robinhood":
             try:
                 is_match = is_live_broker_entry(name, server_cfg)
-            except Exception:  # pragma: no cover
+            except Exception as exc:  # pragma: no cover
+                logger.warning("live-broker detection failed for mcp server %s: %s", name, exc)
                 is_match = False
         if is_match:
             return MCPServerAdapter(name, server_cfg)

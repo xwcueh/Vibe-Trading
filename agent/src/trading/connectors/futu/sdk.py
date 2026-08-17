@@ -27,6 +27,7 @@ DataFrame which we convert with ``to_dict("records")`` before field mapping.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 from dataclasses import asdict, dataclass
@@ -35,6 +36,8 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
+
+logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "futu.json"
 
@@ -741,11 +744,11 @@ def _resolve_acc_id(cfg: FutuConfig, trade_ctx: Any) -> int:
 
 
 def _close(ctx: Any) -> None:
-    """Close an OpenD context, swallowing teardown errors."""
+    """Close an OpenD context; a teardown failure is logged, never raised."""
     try:
         ctx.close()
-    except Exception:  # noqa: BLE001 - teardown must not mask the primary result
-        pass
+    except Exception as exc:  # noqa: BLE001 - teardown must not mask the primary result
+        logger.warning("Futu OpenD context close failed: %s", exc)
 
 
 def _public_config(cfg: FutuConfig) -> dict[str, Any]:
@@ -777,6 +780,7 @@ def _unwrap(result: Any) -> Any:
     ret_code, data = result[0], result[1]
     futu = _require_futu()
     if ret_code != getattr(futu, "RET_OK", 0):
+        logger.warning("Futu SDK call returned ret_code=%s: %.200s", ret_code, data)
         return None
     return data
 
@@ -799,8 +803,8 @@ def _records(data: Any) -> list[dict[str, Any]]:
     if callable(to_dict) and hasattr(data, "columns"):
         try:
             return list(to_dict("records"))
-        except Exception:  # noqa: BLE001 - fall through to generic handling
-            pass
+        except Exception as exc:  # noqa: BLE001 - fall through to generic handling
+            logger.warning("Futu DataFrame conversion failed; falling back to generic mapping: %s", exc)
     if isinstance(data, Mapping):
         return [dict(data)]
     if isinstance(data, (list, tuple)):

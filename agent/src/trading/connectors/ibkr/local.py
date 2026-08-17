@@ -8,6 +8,7 @@ endpoints directly, and exposes no order-placement method.
 from __future__ import annotations
 
 import json
+import logging
 import socket
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -15,6 +16,8 @@ from types import ModuleType
 from typing import Any, Iterable, Mapping
 
 from src.config.paths import get_runtime_root
+
+logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "ibkr-local.json"
 
@@ -325,8 +328,8 @@ def get_quote(
         _sleep(ib, 2.0)
         try:
             ib.cancelMktData(contract)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - teardown must not mask the quote
+            logger.warning("IBKR cancelMktData failed for %s: %s", symbol, exc)
         return {
             "status": "ok",
             "symbol": symbol.upper(),
@@ -412,8 +415,8 @@ def _connect(config: IBKRLocalConfig):
 def _disconnect(ib: Any) -> None:
     try:
         ib.disconnect()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - teardown must not mask the primary result
+        logger.warning("IBKR disconnect failed: %s", exc)
 
 
 def _require_ib_async() -> ModuleType:
@@ -471,8 +474,8 @@ def _make_contract(symbol: str, *, exchange: str, currency: str, sec_type: str) 
 def _qualify_contract(ib: Any, contract: Any) -> None:
     try:
         ib.qualifyContracts(contract)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - an unqualified contract still round-trips
+        logger.warning("IBKR contract qualification failed for %s: %s", getattr(contract, "symbol", contract), exc)
 
 
 def _sleep(ib: Any, seconds: float) -> None:

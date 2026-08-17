@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import os
 import sys as _sys
 from pathlib import Path
@@ -16,6 +17,8 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from src.config.accessor import reset_env_config
+
+logger = logging.getLogger(__name__)
 
 # Agent root (agent/) — resolved from this file's location (agent/src/api/).
 _AGENT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -195,7 +198,8 @@ def _build_llm_settings_response(
             from src.providers.openai_codex import get_openai_codex_login_status
 
             token = get_openai_codex_login_status()
-        except Exception:
+        except Exception as exc:
+            logger.warning("could not read %s oauth login status: %s", provider.name, exc)
             token = None
         api_key_configured = bool(token)
         api_key_hint = None

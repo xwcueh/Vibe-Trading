@@ -117,7 +117,7 @@ def emit_progress(
         emit(event)
     except Exception:
         # Progress emission must never break a tool.
-        pass
+        logger.debug("progress emission failed for stage %s", stage, exc_info=True)
 
 
 class HeartbeatTimer:

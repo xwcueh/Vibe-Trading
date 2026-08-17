@@ -532,8 +532,8 @@ def _load_state(broker: str) -> dict[str, Any] | None:
         corrupt = path.with_name(f"{path.name}.corrupt-{int(datetime.now().timestamp())}")
         try:
             os.replace(path, corrupt)
-        except OSError:
-            pass
+        except OSError as move_exc:
+            logger.warning("could not quarantine corrupt reconcile state %s: %s", path, move_exc)
         logger.warning(
             "reconcile(%s): runtime_state.json unreadable (%s); renamed to %s, cold start",
             broker,

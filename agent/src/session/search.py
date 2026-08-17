@@ -112,8 +112,9 @@ class SessionSearchIndex:
                 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
                 USING fts5(content, content=messages, content_rowid=id)
             """)
-        except sqlite3.OperationalError:
-            pass  # already exists or FTS5 not available
+        except sqlite3.OperationalError as exc:
+            # Already exists, or FTS5 is unavailable and search degrades to empty.
+            logger.warning("messages_fts table unavailable: %s", exc)
 
         # Auto-sync triggers
         for trigger_sql in [
@@ -127,8 +128,8 @@ class SessionSearchIndex:
         ]:
             try:
                 conn.execute(trigger_sql)
-            except sqlite3.OperationalError:
-                pass
+            except sqlite3.OperationalError as exc:
+                logger.warning("could not create search sync trigger: %s", exc)
         conn.commit()
 
     def index_session(
@@ -280,8 +281,8 @@ class SessionSearchIndex:
         conn.execute("DELETE FROM sessions")
         try:
             conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
-        except sqlite3.OperationalError:
-            pass
+        except sqlite3.OperationalError as exc:
+            logger.warning("FTS index rebuild failed: %s", exc)
         conn.commit()
 
         count = 0

@@ -20,12 +20,16 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders import yahoo_client
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
 
-_OHLCV_COLUMNS = ("open", "high", "low", "close", "volume")
+_OHLCV_COLUMNS = OHLCV_COLUMNS
 
 # Project interval -> Yahoo chart interval. Daily is the only granularity this
 # loader exposes for equities; anything else falls back to lowercasing so an
@@ -197,25 +201,14 @@ class DataLoader:
             return {}
         validate_date_range(start_date, end_date)
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(
-                        code, start_date, end_date, interval
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:
-                logger.warning("yahoo failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, interval),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, interval: str

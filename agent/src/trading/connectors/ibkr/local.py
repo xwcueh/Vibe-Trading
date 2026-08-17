@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any, Iterable, Mapping
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._extraction import obj_get as _obj_get
 
 CONFIG_FILENAME = "ibkr-local.json"
 
@@ -497,14 +498,6 @@ def _executions(ib: Any) -> list[Any]:
         if result:
             return list(result)
     return []
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def _clean_optional_str(value: Any) -> str | None:

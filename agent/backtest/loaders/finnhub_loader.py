@@ -16,7 +16,7 @@ Symbol convention (Vibe-Trading -> Finnhub):
   * Anything else is passed through uppercased (e.g. a bare ``MSFT``).
 
 No market data is ever persisted in the repo; settled ranges may be cached to
-the user-home loader cache via :func:`cached_loader_fetch`.
+the user-home loader cache via :func:`fetch_symbols_cached`.
 """
 
 from __future__ import annotations
@@ -27,7 +27,12 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    normalize_ohlcv_frame,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -47,7 +52,7 @@ _RESOLUTION = "D"
 
 # Finnhub packs parallel arrays under these keys; ``t`` carries epoch seconds.
 _FINNHUB_TO_OHLCV = {"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"}
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 
 
 def _min_interval() -> float:
@@ -204,25 +209,14 @@ class DataLoader:
             logger.warning("finnhub fetch skipped: %s not set", _API_KEY_ENV)
             return {}
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(
-                        code, start_date, end_date, api_key
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one symbol must not abort the batch
-                logger.warning("finnhub failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, api_key),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, api_key: str
@@ -256,16 +250,10 @@ class DataLoader:
         if not rows:
             return None
 
-        df = pd.DataFrame(rows)
-        # Epoch seconds -> nanosecond-resolution DatetimeIndex so the index
-        # dtype (``datetime64[ns]``) stays consistent with the other loaders
-        # rather than collapsing to the second resolution pandas infers from a
-        # ``unit="s"`` conversion.
-        df["trade_date"] = pd.to_datetime(df["trade_date"], unit="s").astype(
-            "datetime64[ns]"
+        return normalize_ohlcv_frame(
+            pd.DataFrame(rows),
+            date_col="trade_date",
+            date_unit="s",
+            columns=_OHLCV_COLUMNS,
+            as_float=True,
         )
-        df = df.set_index("trade_date").sort_index()
-        df = df[_OHLCV_COLUMNS].astype(float).dropna(
-            subset=["open", "high", "low", "close"]
-        )
-        return df

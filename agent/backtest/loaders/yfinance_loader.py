@@ -12,6 +12,7 @@ import yfinance as yf
 logger = logging.getLogger(__name__)
 
 from backtest.loaders.base import (
+    OHLCV_COLUMNS,
     loader_cache_get,
     loader_cache_put,
     validate_date_range,
@@ -19,7 +20,7 @@ from backtest.loaders.base import (
 )
 from backtest.loaders.registry import register
 
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 _COLUMN_RENAMES = {
     "Open": "open",
     "High": "high",

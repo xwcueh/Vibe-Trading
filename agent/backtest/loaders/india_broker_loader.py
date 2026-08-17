@@ -27,12 +27,12 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from backtest.loaders.base import validate_date_range
+from backtest.loaders.base import OHLCV_COLUMNS, validate_date_range
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
 
-_OUTPUT_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OUTPUT_COLUMNS = list(OHLCV_COLUMNS)
 # Project interval -> broker ``period`` token (both connectors share this set).
 _PERIOD_MAP = {"1D": "1d", "1H": "1h", "5m": "5m", "15m": "15m", "30m": "30m", "1m": "1m"}
 

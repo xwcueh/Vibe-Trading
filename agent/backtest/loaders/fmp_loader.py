@@ -24,7 +24,12 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    normalize_ohlcv_frame,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -38,7 +43,7 @@ _MIN_INTERVAL_ENV = "VIBE_TRADING_FMP_MIN_INTERVAL"
 _DEFAULT_MIN_INTERVAL_S = 0.3
 
 # FMP daily bars carry these numeric fields; emitted in this column order.
-_OHLCV_FIELDS = ("open", "high", "low", "close", "volume")
+_OHLCV_FIELDS = OHLCV_COLUMNS
 
 
 def _api_key() -> str:
@@ -126,23 +131,14 @@ class DataLoader:
             logger.warning("fmp fetch skipped: %s not set", _API_KEY_ENV)
             return {}
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:
-                logger.warning("fmp failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str,
@@ -207,15 +203,11 @@ def _parse_historical(payload: Any) -> Optional[pd.DataFrame]:
     if not rows:
         return None
 
-    df = pd.DataFrame(rows)
-    df["trade_date"] = pd.to_datetime(df["trade_date"])
-    for field in _OHLCV_FIELDS:
-        # Cast to float (not just to_numeric) so integer volume from the API
-        # does not leave the column int64 and break the float-OHLCV contract.
-        df[field] = pd.to_numeric(df[field], errors="coerce").astype(float)
-
-    df = df.set_index("trade_date").sort_index()
-    df = df[list(_OHLCV_FIELDS)].dropna(subset=["open", "high", "low", "close"])
+    # ``as_float`` keeps integer volume from leaving the column int64 and
+    # breaking the float-OHLCV contract.
+    df = normalize_ohlcv_frame(
+        pd.DataFrame(rows), date_col="trade_date", columns=_OHLCV_FIELDS, as_float=True,
+    )
     if df.empty:
         return None
     return df

@@ -27,7 +27,12 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    normalize_ohlcv_frame,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -46,7 +51,7 @@ _COLUMN_MAP = {
     "Close": "close",
     "Volume": "volume",
 }
-_OUTPUT_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OUTPUT_COLUMNS = list(OHLCV_COLUMNS)
 
 
 def _min_interval() -> float:
@@ -116,23 +121,14 @@ class DataLoader:
         """
         validate_date_range(start_date, end_date)
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one bad symbol must not abort the batch
-                logger.warning("stooq failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str,
@@ -178,13 +174,7 @@ def _parse_csv(body: str) -> Optional[pd.DataFrame]:
     if not all(col in frame.columns for col in _OUTPUT_COLUMNS):
         return None
 
-    frame["trade_date"] = pd.to_datetime(frame["Date"], errors="coerce")
-    frame = frame.dropna(subset=["trade_date"]).set_index("trade_date").sort_index()
-    frame.index.name = "trade_date"
-
-    for col in _OUTPUT_COLUMNS:
-        frame[col] = pd.to_numeric(frame[col], errors="coerce")
-    frame = frame[_OUTPUT_COLUMNS].dropna(subset=["open", "high", "low", "close"])
+    frame = normalize_ohlcv_frame(frame, date_col="Date", as_float=True)
     if frame.empty:
         return None
-    return frame.astype(float)
+    return frame

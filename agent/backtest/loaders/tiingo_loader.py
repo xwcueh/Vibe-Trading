@@ -21,7 +21,11 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import (
+    OHLCV_COLUMNS,
+    fetch_symbols_cached,
+    validate_date_range,
+)
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -40,7 +44,7 @@ _AUTH_ENV = "TIINGO_API_KEY"
 _KEY_PLACEHOLDERS = {"", "your_tiingo_api_key", "changeme", "xxx"}
 
 # Target OHLCV schema, in column order.
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 
 
 def _resolve_key() -> str:
@@ -182,23 +186,14 @@ class DataLoader:
             logger.warning("tiingo skipped: %s not configured", _AUTH_ENV)
             return {}
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                frame = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date, key),
-                )
-                if frame is not None and not frame.empty:
-                    result[code] = frame
-            except Exception as exc:  # noqa: BLE001 - one symbol must not kill the batch
-                logger.warning("tiingo failed for %s: %s", code, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda code: self._fetch_one(code, start_date, end_date, key),
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, key: str,

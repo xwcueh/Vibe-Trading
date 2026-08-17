@@ -9,6 +9,7 @@ import pandas as pd
 
 from backtest.loaders.base import (
     NoAvailableSourceError,
+    OHLCV_COLUMNS,
     loader_cache_get,
     loader_cache_put,
     validate_date_range,
@@ -17,7 +18,7 @@ from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
 
-_OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+_OHLCV_COLUMNS = list(OHLCV_COLUMNS)
 
 _INTERVAL_MAP: dict[str, str] = {
     "1D": "K_DAY",

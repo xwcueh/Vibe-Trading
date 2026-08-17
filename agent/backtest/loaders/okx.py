@@ -15,8 +15,8 @@ import requests
 logger = logging.getLogger(__name__)
 
 from backtest.loaders.base import (
-    cached_loader_fetch,
     check_budget,
+    fetch_symbols_cached,
     positive_env_float,
     positive_env_int,
     retry_with_budget,
@@ -88,25 +88,16 @@ class DataLoader:
 
         max_pages = 200 if interval in ("1m", "5m") else 50 if interval in ("15m", "30m") else 20
 
-        result: Dict[str, pd.DataFrame] = {}
-        for symbol in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=symbol,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda symbol=symbol: self._fetch_candles(
-                        symbol, start_ts, end_ts, interval, max_pages
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[symbol] = df
-            except Exception as exc:
-                logger.warning("failed to fetch %s: %s", symbol, exc)
-        return result
+        return fetch_symbols_cached(
+            source=self.name,
+            codes=codes,
+            start_date=start_date,
+            end_date=end_date,
+            interval=interval,
+            fetch_one=lambda symbol: self._fetch_candles(
+                symbol, start_ts, end_ts, interval, max_pages
+            ),
+        )
 
     def _fetch_candles(
         self, inst_id: str, start_ts: int, end_ts: int,

@@ -591,7 +591,13 @@ class LiveOrderGuardTool(MCPRemoteTool):
             from src.trading.service import runner_tool_name
 
             remote = runner_tool_name(self.broker, operation)
-        except Exception:  # pragma: no cover - guard must fail closed later
+        except Exception as exc:  # pragma: no cover - guard must fail closed later
+            logger.warning(
+                "read-tool lookup failed for %s/%s; using legacy names: %s",
+                self.broker,
+                operation,
+                exc,
+            )
             remote = None
         return (remote,) if remote else fallback
 

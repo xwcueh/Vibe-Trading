@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 # Dedicated thread pool limited to four concurrent agents to avoid exhausting the default executor.
 _AGENT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="agent")
@@ -339,8 +342,8 @@ class SessionService:
                 rows = list(csv.DictReader(f))
                 if rows:
                     return {k: float(v) for k, v in rows[0].items() if v}
-        except Exception:
-            pass
+        except (OSError, UnicodeDecodeError, ValueError, csv.Error) as exc:
+            logger.warning("could not load metrics for %s: %s", metrics_path, exc)
         return None
 
     @staticmethod

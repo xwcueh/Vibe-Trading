@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -21,17 +24,26 @@ from fastapi.responses import JSONResponse
 
 
 def _load_json_file(path: Path) -> Optional[Dict[str, Any]]:
-    """Load JSON from disk if present."""
+    """Load JSON from disk if present.
+
+    A missing, unreadable, or malformed file degrades to ``None`` (the field is
+    omitted from the run payload) but is always logged: a silently dropped
+    artifact is indistinguishable from a run that never produced one.
+    """
     try:
         if path.exists():
             return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        logger.warning("could not load run artifact %s: %s", path, exc)
     return None
 
 
 def _load_csv_to_dict(path: Path, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Load CSV rows into a list of dictionaries."""
+    """Load CSV rows into a list of dictionaries.
+
+    An unreadable or malformed CSV degrades to an empty list so the rest of the
+    run detail still renders, but the failure is logged rather than swallowed.
+    """
     try:
         if not path.exists():
             return []
@@ -40,7 +52,8 @@ def _load_csv_to_dict(path: Path, limit: Optional[int] = None) -> List[Dict[str,
         if limit is not None:
             rows = rows[:limit]
         return rows
-    except Exception:
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        logger.warning("could not load run CSV %s: %s", path, exc)
         return []
 
 
@@ -121,8 +134,8 @@ def _build_response_from_run_dir(
                         continue
                 if "final_value" in parsed:
                     response.metrics = BacktestMetrics(**parsed)
-            except (ValueError, TypeError):
-                pass
+            except (ValueError, TypeError) as exc:
+                logger.warning("could not parse metrics row for run %s: %s", run_dir, exc)
 
     artifacts_dir = run_dir / "artifacts"
     if artifacts_dir.exists():
@@ -151,15 +164,15 @@ def _build_response_from_run_dir(
     if run_card_path.exists():
         try:
             response.run_card = json.loads(run_card_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("could not load run card %s: %s", run_card_path, exc)
 
     llm_usage_path = run_dir / "llm_usage.json"
     if llm_usage_path.exists():
         try:
             response.llm_usage = json.loads(llm_usage_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("could not load llm usage %s: %s", llm_usage_path, exc)
 
     trades_path = run_dir / "artifacts" / "trades.csv"
     if trades_path.exists():
@@ -169,8 +182,8 @@ def _build_response_from_run_dir(
     if validation_path.exists():
         try:
             response.validation = json.loads(validation_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pass
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning("could not load validation report %s: %s", validation_path, exc)
 
     if response.artifacts_equity_csv:
         filtered_equity = []
@@ -392,15 +405,15 @@ def register_runs_routes(
                 try:
                     req_data = json.loads(req_file.read_text(encoding="utf-8"))
                     prompt = req_data.get("prompt")
-                except (json.JSONDecodeError, OSError):
-                    pass
+                except (json.JSONDecodeError, OSError) as exc:
+                    logger.warning("could not read run request %s: %s", req_file, exc)
 
             if not prompt and planner_file.exists():
                 try:
                     planner_data = json.loads(planner_file.read_text(encoding="utf-8"))
                     prompt = planner_data.get("user_goal") or planner_data.get("goal")
-                except (json.JSONDecodeError, OSError):
-                    pass
+                except (json.JSONDecodeError, OSError) as exc:
+                    logger.warning("could not read planner output %s: %s", planner_file, exc)
 
             if not prompt:
                 prompt_file = d / "user_prompt.txt"
@@ -418,8 +431,8 @@ def register_runs_routes(
                             total_return = float(row.get('total_return', 0) or 0)
                             sharpe = float(row.get('sharpe', 0) or 0)
                             break
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as exc:
+                    logger.warning("could not read run metrics %s: %s", metrics_file, exc)
 
             run_context = load_run_context(d)
             results.append(RunInfo(

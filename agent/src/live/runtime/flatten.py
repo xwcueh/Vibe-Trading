@@ -278,7 +278,14 @@ def _sweep_tool(broker: str, operation: str, fallback: str) -> str:
         from src.trading.service import runner_tool_name
 
         return runner_tool_name(broker, operation) or fallback
-    except Exception:  # pragma: no cover - audit should not fail the sweep
+    except Exception as exc:  # pragma: no cover - audit should not fail the sweep
+        logger.warning(
+            "sweep-tool lookup failed for %s/%s; auditing as %s: %s",
+            broker,
+            operation,
+            fallback,
+            exc,
+        )
         return fallback
 
 

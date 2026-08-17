@@ -1214,6 +1214,7 @@ class AgentLoop:
                     results.append(f.result())
                 except Exception as exc:
                     tc = runnable[i][0]
+                    logger.exception("parallel tool %s raised", tc.name)
                     results.append((tc, json.dumps({"status": "error", "error": str(exc)}), 0))
 
         # Process results in order
@@ -1582,7 +1583,8 @@ class AgentLoop:
             try:
                 self._event_callback(event_type, data)
             except Exception:
-                pass
+                # Surfacing must never break the loop, but a broken sink is a bug.
+                logger.warning("event callback failed for %s", event_type, exc_info=True)
 
     def _update_memory(self, tool_name: str) -> None:
         """Update workspace memory counters after tool execution."""

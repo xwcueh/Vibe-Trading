@@ -12,6 +12,7 @@ File-system-based persistence for SwarmRun. Directory structure:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -22,6 +23,8 @@ from src.config.accessor import get_env_config
 
 from src.swarm.models import SwarmEvent, SwarmRun
 from src.tools.redaction import redact_internal_paths
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -504,7 +507,6 @@ class SwarmStore:
                 task_store.save_task(task)
             self.update_run(run)
         except Exception:  # pragma: no cover — best-effort sweep
-            logger = __import__("logging").getLogger(__name__)
             logger.warning("Failed to persist reconciliation for run %s", run.id, exc_info=True)
             return
 
@@ -524,7 +526,7 @@ class SwarmStore:
                 ),
             )
         except Exception:  # pragma: no cover
-            pass
+            logger.warning("Failed to append %s event for run %s", kind, run.id, exc_info=True)
 
     def reap_stale_running_runs(self) -> list[str]:
         """Sweep all run directories and reconcile each one.

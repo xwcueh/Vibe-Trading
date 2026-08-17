@@ -20,6 +20,7 @@ profile by mistake.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -27,6 +28,8 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
+
+logger = logging.getLogger(__name__)
 
 CONFIG_FILENAME = "tiger.json"
 
@@ -567,8 +570,8 @@ def _client_config(cfg: TigerConfig):
     client_config.account = cfg.account
     try:
         client_config.timeout = cfg.timeout
-    except Exception:  # noqa: BLE001 - older SDKs may not expose timeout
-        pass
+    except Exception as exc:  # noqa: BLE001 - older SDKs may not expose timeout
+        logger.warning("Tiger SDK rejected timeout=%s; using SDK default: %s", cfg.timeout, exc)
     return client_config
 
 

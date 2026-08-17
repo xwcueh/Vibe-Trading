@@ -7,9 +7,12 @@ Uses progressive disclosure:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -48,7 +51,8 @@ class Skill:
             return None
         try:
             return path.read_text(encoding="utf-8")
-        except Exception:
+        except (OSError, UnicodeDecodeError) as exc:
+            logger.warning("could not read skill resource %s: %s", path, exc)
             return None
 
 
@@ -69,7 +73,8 @@ def _load_skill_dir(dir_path: Path) -> Optional[Skill]:
         return None
     try:
         text = skill_file.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("skipping skill %s: %s", skill_file, exc)
         return None
 
     meta, body = _parse_frontmatter(text)

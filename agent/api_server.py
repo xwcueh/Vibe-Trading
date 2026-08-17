@@ -116,12 +116,16 @@ logger = logging.getLogger(__name__)
 # FastAPI Application
 # ============================================================================
 
+# The built-in doc routes are disabled here and re-registered by
+# ``register_system_routes`` behind ``require_auth``, so the full API schema is
+# not readable by unauthenticated clients when the server is reachable off-host.
 app = FastAPI(
     title="Vibe-Trading API",
     description="Vibe-Trading API: natural-language finance research, backtesting, and swarm workflows",
     version=APP_VERSION,
-    docs_url="/docs",
-    redoc_url="/redoc"
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 app.add_middleware(

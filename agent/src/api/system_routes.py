@@ -24,10 +24,15 @@ from fastapi import (
     Security,
     status,
 )
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+OPENAPI_PATH = "/openapi.json"
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +311,30 @@ def register_system_routes(
             }
             for s in loader.skills
         ]
+
+    @app.get(OPENAPI_PATH, include_in_schema=False, dependencies=[Depends(require_auth)])
+    async def openapi_schema():
+        """Serve the OpenAPI schema.
+
+        Authorized-only: the schema enumerates every route and payload shape,
+        which is reconnaissance material for a remotely reachable server.
+        """
+        return get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+
+    @app.get("/docs", include_in_schema=False, dependencies=[Depends(require_auth)])
+    async def swagger_ui() -> HTMLResponse:
+        """Swagger UI, gated like the schema it renders."""
+        return get_swagger_ui_html(openapi_url=OPENAPI_PATH, title=f"{app.title} - Swagger UI")
+
+    @app.get("/redoc", include_in_schema=False, dependencies=[Depends(require_auth)])
+    async def redoc_ui() -> HTMLResponse:
+        """ReDoc, gated like the schema it renders."""
+        return get_redoc_html(openapi_url=OPENAPI_PATH, title=f"{app.title} - ReDoc")
 
     @app.get("/api")
     async def api_info():

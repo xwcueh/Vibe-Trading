@@ -661,3 +661,24 @@ def test_swarm_run_endpoints_reject_traversal_run_id() -> None:
         response = getattr(client, method)(path)
         assert response.status_code == 400, f"{method.upper()} {path} should be rejected"
         assert response.json()["detail"] == "invalid run_id"
+
+def test_api_docs_require_auth_when_api_key_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Schema and doc UIs must not leak the API surface to unauthorized callers."""
+    monkeypatch.setenv("API_AUTH_KEY", "secret")
+    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    client = _remote_client()
+
+    for path in ("/openapi.json", "/docs", "/redoc"):
+        assert client.get(path).status_code == 401, path
+        authorized = client.get(path, headers={"Authorization": "Bearer secret"})
+        assert authorized.status_code == 200, path
+
+
+def test_api_docs_available_locally_in_dev_mode() -> None:
+    client = _local_client()
+
+    assert client.get("/openapi.json").json()["info"]["title"] == "Vibe-Trading API"
+    for path in ("/docs", "/redoc"):
+        assert client.get(path).status_code == 200, path
